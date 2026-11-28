@@ -1,4 +1,5 @@
-﻿import { useEffect, useState } from "react";
+﻿import Operations from "./Operations";
+import { useEffect, useState } from "react";
 import {
   LayoutDashboard, Pill, Boxes, ShoppingCart, Truck,
   Users, FileText, RotateCcw, ScanLine, LogOut,
@@ -323,14 +324,10 @@ function App() {
           </table></div>}
       </section>}
 
-      {missing[page] && <section style={styles.panel}>
-        <AlertTriangle size={28} />
-        <h2>{page} module</h2>
-        <p>{missing[page]}</p>
-        <p style={styles.warningText}>Is module ko functional banane ke liye backend aur database implementation zaroori hai.</p>
-      </section>}
+      {missing[page] && <Operations page={page} isAdmin={isAdmin} onDone={loadData} />}
     </main>
   </div>;
 }
 
 export default App;
+

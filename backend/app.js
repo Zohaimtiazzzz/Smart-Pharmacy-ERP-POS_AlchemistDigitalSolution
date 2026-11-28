@@ -1,4 +1,4 @@
-const express = require('express');
+﻿const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
@@ -32,6 +32,7 @@ app.use('/api/categories', authenticate, require('./routes/categories'));
 app.use('/api/medicines', authenticate, require('./routes/medicines'));
 app.use('/api/batches', authenticate, require('./routes/batches'));
 app.use('/api/stock', authenticate, require('./routes/stock'));
+app.use('/api/operations', authenticate, require('./routes/operations'));
 app.use('/api/suppliers', authenticate, require('./routes/suppliers'));
 app.use('/api/customers', authenticate, require('./routes/customers'));
 
@@ -39,3 +40,4 @@ app.use(notFound);
 app.use(errorHandler);
 
 module.exports = app;
+
