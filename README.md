@@ -1,14 +1,43 @@
-# MEDNEX Pharmacy Management System
+﻿# MEDNEX Pharmacy Management System
 
-A pharmacy management system built with React, Node.js, Express and PostgreSQL.
+AI-Powered Smart Pharmacy Management, Procurement & POS System.
 
 ## Technology Stack
-- React + Vite
-- Node.js + Express
+- React 19
+- Vite
+- Node.js
+- Express.js
 - PostgreSQL
 - JWT Authentication
+- Recharts
+- Lucide React
+- Gemini API configuration for invoice scanning
 
-## Backend Features
+## Architecture
+MEDNEX uses a React frontend connected to an Express REST API.
+The backend communicates with PostgreSQL for persistent data storage.
+JWT authentication is used for protected API access.
+
+## Database Schema
+
+Core relational tables:
+- roles
+- users
+- suppliers
+- customers
+- categories
+- medicines
+- medicine_batches
+- inventory_transactions
+
+Operations tables:
+- pharmacy_sales
+- pharmacy_sale_items
+- pharmacy_purchases
+- pharmacy_purchase_items
+- pharmacy_returns
+
+## Implemented Backend Modules
 - Authentication
 - Categories
 - Medicines
@@ -16,23 +45,80 @@ A pharmacy management system built with React, Node.js, Express and PostgreSQL.
 - Stock management
 - Suppliers
 - Customers
+- Operations routes
 
-## Setup
+## Demo Login Credentials
 
-Backend:
-1. Open backend folder.
-2. Run npm install.
-3. Configure .env using .env.example.
-4. Run npm run migrate.
-5. Run npm run dev.
+Admin:
+- Email: admin@mednex.demo
+- Password: Admin@12345
+
+Cashier:
+- Email: cashier@mednex.demo
+- Password: Cashier@12345
+
+Change demo credentials before production use.
+
+## Environment Configuration
+
+Create backend/.env using backend/.env.example.
+
+Required variables:
+- PORT
+- DATABASE_URL
+- DB_SSL
+- JWT_SECRET
+- JWT_EXPIRES_IN
+- BCRYPT_ROUNDS
+- CLIENT_ORIGIN
+- GEMINI_API_KEY
+
+Never commit real API keys or database passwords.
+
+## Local Setup
+
+### Backend
+cd backend
+npm install
+npm run migrate
+npm run seed
+npm run dev
+
+Backend health:
+http://localhost:4000/api/health
+
+### Frontend
+cd frontend
+npm install
+npm run dev
 
 Frontend:
-1. Open frontend folder.
-2. Run npm install.
-3. Run npm run dev.
+http://localhost:5173
 
-## Pending Features
-Purchase orders, complete POS, returns, alerts and AI invoice scanning require further implementation.
+## Build
+cd frontend
+npm run build
+
+## Feature Verification
+The frontend dashboard and navigation pages have been opened locally.
+Backend health and PostgreSQL connectivity have been verified.
+
+Individual workflows, including POS checkout, purchase processing,
+returns, AI invoice scanning and production deployment, require
+separate end-to-end verification.
 
 ## Deployment
-Not deployed yet.
+Live deployment URL: Pending.
+
+## Security
+- JWT-based authentication
+- Role-based access configuration
+- Environment-based secrets
+- PostgreSQL persistence
+- Password hashing
+
+## Developer
+Zoha Imtiaz
+
+## Repository
+https://github.com/Zohaimtiazzzz/Smart-Pharmacy-ERP-POS_AlchemistDigitalSolution
