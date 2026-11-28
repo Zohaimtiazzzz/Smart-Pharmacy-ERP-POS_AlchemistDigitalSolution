@@ -1,0 +1,22 @@
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+dist-ssr/
+*.log
+*.local
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+Phase2_Extracted/
+files.zip
+
+*.backup
+*.encoding-backup
+
+# Temporary and generated files
+*.zip
+backend/mnt_user-data_outputs*
