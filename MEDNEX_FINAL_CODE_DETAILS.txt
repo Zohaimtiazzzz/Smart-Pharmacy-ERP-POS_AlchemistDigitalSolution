@@ -1,0 +1,488 @@
+MEDNEX PROJECT DETAILS
+
+
+========== backend\db.js ==========
+const { Pool, types } = require('pg');
+const config = require('./config');
+
+// DATE columns stay as 'YYYY-MM-DD' strings (avoids timezone shifts); NUMERIC and BIGINT become numbers.
+types.setTypeParser(1082, (v) => v);
+types.setTypeParser(1700, (v) => parseFloat(v));
+types.setTypeParser(20, (v) => parseInt(v, 10));
+
+const pool = new Pool({
+  connectionString: config.databaseUrl,
+  ssl: config.dbSsl ? { rejectUnauthorized: false } : false,
+});
+
+pool.on('error', (err) => console.error('Unexpected PostgreSQL pool error:', err.message));
+
+const query = (text, params) => pool.query(text, params);
+
+// Runs fn(client) inside BEGIN/COMMIT; rolls back on any error.
+async function withTransaction(fn) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (_) { /* ignore */ }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = { pool, query, withTransaction };
+
+
+
+========== backend\config.js ==========
+require('dotenv').config();
+
+function required(name) {
+  const v = process.env[name];
+  if (!v) {
+    console.error(`Missing required environment variable: ${name}`);
+    process.exit(1);
+  }
+  return v;
+}
+
+module.exports = {
+  port: Number(process.env.PORT) || 4000,
+  env: process.env.NODE_ENV || 'development',
+  databaseUrl: required('DATABASE_URL'),
+  dbSsl: process.env.DB_SSL === 'true',
+  jwtSecret: required('JWT_SECRET'),
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '8h',
+  bcryptRounds: Number(process.env.BCRYPT_ROUNDS) || 12,
+  clientOrigins: (process.env.CLIENT_ORIGIN || 'http://localhost:5173')
+    .split(',').map((s) => s.trim()).filter(Boolean),
+};
+
+
+
+========== backend\app.js ==========
+const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const config = require('./config');
+const { query } = require('./db');
+const { authenticate } = require('./middleware/auth');
+const { notFound, errorHandler } = require('./middleware/error');
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1); // behind Render's proxy
+app.use(helmet());
+app.use(cors({
+  origin(origin, cb) { // allow same-origin/no-origin tools (curl) and the configured browser origins
+    if (!origin || config.clientOrigins.includes(origin)) return cb(null, true);
+    return cb(new Error('Origin not allowed by CORS'));
+  },
+}));
+app.use(express.json({ limit: '1mb' }));
+
+app.get('/api/health', async (req, res) => {
+  try { await query('SELECT 1'); res.json({ status: 'ok', database: 'up' }); }
+  catch (_) { res.status(503).json({ status: 'degraded', database: 'down' }); }
+});
+
+app.use('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Too many login attempts. Try again in 15 minutes.' } }));
+app.use('/api/auth', require('./routes/auth'));            // login is public; other routes authenticate inside
+
+app.use('/api/categories', authenticate, require('./routes/categories'));
+app.use('/api/medicines', authenticate, require('./routes/medicines'));
+app.use('/api/batches', authenticate, require('./routes/batches'));
+app.use('/api/stock', authenticate, require('./routes/stock'));
+app.use('/api/suppliers', authenticate, require('./routes/suppliers'));
+app.use('/api/customers', authenticate, require('./routes/customers'));
+
+app.use(notFound);
+app.use(errorHandler);
+
+module.exports = app;
+
+
+
+========== backend\db\schema.sql ==========
+CREATE TABLE roles (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(30) NOT NULL UNIQUE
+);
+
+CREATE TABLE users (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    email VARCHAR(200) NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role_id INTEGER NOT NULL REFERENCES roles(id),
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE suppliers (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    phone VARCHAR(30),
+    email VARCHAR(200),
+    address VARCHAR(300)
+);
+
+CREATE TABLE customers (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    phone VARCHAR(30),
+    email VARCHAR(200)
+);
+
+CREATE TABLE categories (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(150) NOT NULL UNIQUE,
+    description TEXT
+);
+
+CREATE TABLE medicines (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(200) NOT NULL,
+    generic_name VARCHAR(200),
+    category_id INTEGER NOT NULL REFERENCES categories(id),
+    barcode VARCHAR(100) UNIQUE,
+    tax_rate NUMERIC(8,2) NOT NULL DEFAULT 0,
+    low_stock_threshold INTEGER NOT NULL DEFAULT 10,
+    expiry_alert_days INTEGER NOT NULL DEFAULT 30,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE medicine_batches (
+    id SERIAL PRIMARY KEY,
+    medicine_id INTEGER NOT NULL REFERENCES medicines(id),
+    supplier_id INTEGER REFERENCES suppliers(id),
+    batch_no VARCHAR(100) NOT NULL,
+    expiry_date DATE NOT NULL,
+    purchase_price NUMERIC(12,2) NOT NULL CHECK (purchase_price >= 0),
+    mrp NUMERIC(12,2) NOT NULL CHECK (mrp >= 0),
+    quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+    UNIQUE (medicine_id, batch_no, expiry_date)
+);
+
+CREATE TABLE inventory_transactions (
+    id SERIAL PRIMARY KEY,
+    batch_id INTEGER NOT NULL REFERENCES medicine_batches(id),
+    type VARCHAR(30) NOT NULL,
+    quantity_change INTEGER NOT NULL,
+    reference_type VARCHAR(50),
+    reference_id INTEGER,
+    user_id INTEGER REFERENCES users(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT inventory_transaction_type_check
+    CHECK (type IN (
+        'PURCHASE',
+        'MANUAL_ADD',
+        'SALE',
+        'CUSTOMER_RETURN',
+        'SUPPLIER_RETURN',
+        'ADJUSTMENT'
+    ))
+);
+
+INSERT INTO roles (name) VALUES
+('ADMIN'),
+('CASHIER')
+ON CONFLICT (name) DO NOTHING;
+
+CREATE INDEX idx_medicines_category ON medicines(category_id);
+CREATE INDEX idx_batches_medicine ON medicine_batches(medicine_id);
+CREATE INDEX idx_batches_expiry ON medicine_batches(expiry_date);
+CREATE INDEX idx_inventory_batch ON inventory_transactions(batch_id);
+
+
+========== backend\routes\stock.js ==========
+const router = require('express').Router();
+const { z } = require('zod');
+const { query, withTransaction } = require('../db');
+const { requireRole } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const asyncHandler = require('../utils/asyncHandler');
+const HttpError = require('../utils/httpError');
+const { dateStr, money, text, posInt } = require('../utils/schemas');
+
+const manualSchema = z.object({
+  medicine_id: z.number().int().positive(),
+  batch_no: text(64),
+  expiry_date: dateStr,
+  quantity: posInt,
+  purchase_price: money,
+  mrp: money,
+  supplier_id: z.number().int().positive().nullable().optional(),
+}).strict();
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+// Manual stock entry. A medicine + batch_no + expiry that already exists gets its quantity increased
+// (and its prices/supplier updated to the values entered); otherwise a new batch is created.
+router.post('/manual', requireRole('ADMIN'), validate({ body: manualSchema }), asyncHandler(async (req, res) => {
+  const b = req.valid.body;
+  if (b.expiry_date < today()) throw new HttpError(400, 'Cannot add stock that is already expired');
+  if (b.mrp < b.purchase_price) throw new HttpError(400, 'MRP cannot be lower than the purchase price');
+  const result = await withTransaction(async (client) => {
+    const med = await client.query('SELECT id, is_active FROM medicines WHERE id = $1', [b.medicine_id]);
+    if (!med.rows[0]) throw new HttpError(404, 'Medicine not found');
+    if (!med.rows[0].is_active) throw new HttpError(400, 'Medicine is deactivated');
+    const batch = await client.query(
+      `INSERT INTO medicine_batches (medicine_id, supplier_id, batch_no, expiry_date, purchase_price, mrp, quantity)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (medicine_id, batch_no, expiry_date) DO UPDATE
+         SET quantity = medicine_batches.quantity + EXCLUDED.quantity,
+             purchase_price = EXCLUDED.purchase_price, mrp = EXCLUDED.mrp,
+             supplier_id = COALESCE(EXCLUDED.supplier_id, medicine_batches.supplier_id)
+       RETURNING *`,
+      [b.medicine_id, b.supplier_id ?? null, b.batch_no, b.expiry_date, b.purchase_price, b.mrp, b.quantity]);
+    await client.query(
+      `INSERT INTO inventory_transactions (batch_id, type, quantity_change, reference_type, user_id)
+       VALUES ($1, 'MANUAL_ADD', $2, 'manual_entry', $3)`, [batch.rows[0].id, b.quantity, req.user.id]);
+    return batch.rows[0];
+  });
+  res.status(201).json(result);
+}));
+
+const txQuery = z.object({
+  batch_id: z.coerce.number().int().positive().optional(),
+  medicine_id: z.coerce.number().int().positive().optional(),
+  type: z.enum(['PURCHASE', 'MANUAL_ADD', 'SALE', 'CUSTOMER_RETURN', 'SUPPLIER_RETURN', 'ADJUSTMENT']).optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
+}).strict();
+
+// Stock movement history
+router.get('/transactions', requireRole('ADMIN'), validate({ query: txQuery }), asyncHandler(async (req, res) => {
+  const f = req.valid.query;
+  const { rows } = await query(
+    `SELECT t.id, t.type, t.quantity_change, t.reference_type, t.reference_id, t.note, t.created_at,
+            b.id AS batch_id, b.batch_no, m.name AS medicine_name, u.name AS user_name
+       FROM inventory_transactions t
+       JOIN medicine_batches b ON b.id = t.batch_id
+       JOIN medicines m ON m.id = b.medicine_id
+       LEFT JOIN users u ON u.id = t.user_id
+      WHERE ($1::int IS NULL OR t.batch_id = $1) AND ($2::int IS NULL OR b.medicine_id = $2) AND ($3::text IS NULL OR t.type = $3)
+      ORDER BY t.id DESC LIMIT $4 OFFSET $5`,
+    [f.batch_id || null, f.medicine_id || null, f.type || null, f.limit, f.offset]);
+  res.json({ data: rows });
+}));
+
+module.exports = router;
+
+
+
+========== backend\routes\batches.js ==========
+const router = require('express').Router();
+const { z } = require('zod');
+const { query, withTransaction } = require('../db');
+const { requireRole } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const asyncHandler = require('../utils/asyncHandler');
+const HttpError = require('../utils/httpError');
+const { buildUpdate } = require('../utils/sql');
+const { idParam, dateStr, money, text } = require('../utils/schemas');
+
+const listQuery = z.object({
+  medicine_id: z.coerce.number().int().positive().optional(),
+  category_id: z.coerce.number().int().positive().optional(),
+  status: z.enum(['valid', 'expired', 'all']).default('all'),
+  in_stock: z.enum(['true', 'false']).default('false'),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
+}).strict();
+
+const updateSchema = z.object({
+  expiry_date: dateStr, purchase_price: money, mrp: money,
+  supplier_id: z.number().int().positive().nullable(),
+}).partial().strict();
+
+const adjustSchema = z.object({
+  quantity_change: z.number().int().refine((n) => n !== 0, 'Must not be zero').refine((n) => Math.abs(n) <= 1000000, 'Too large'),
+  reason: text(200),
+}).strict();
+
+// Cashiers can look up stock but never see purchase (cost) prices.
+const hideCost = (user, row) => {
+  if (user.role === 'ADMIN') return row;
+  const { purchase_price, ...rest } = row;
+  return rest;
+};
+
+router.get('/', validate({ query: listQuery }), asyncHandler(async (req, res) => {
+  const f = req.valid.query;
+  const { rows } = await query(
+    `SELECT b.id, b.medicine_id, m.name AS medicine_name, m.generic_name, c.name AS category_name,
+            b.batch_no, b.expiry_date, b.purchase_price, b.mrp, b.quantity, b.supplier_id,
+            (b.expiry_date - CURRENT_DATE) AS days_to_expiry,
+            (b.expiry_date < CURRENT_DATE) AS is_expired
+       FROM medicine_batches b
+       JOIN medicines m ON m.id = b.medicine_id
+       JOIN categories c ON c.id = m.category_id
+      WHERE ($1::int IS NULL OR b.medicine_id = $1)
+        AND ($2::int IS NULL OR m.category_id = $2)
+        AND ($3 = 'all' OR ($3 = 'expired' AND b.expiry_date < CURRENT_DATE) OR ($3 = 'valid' AND b.expiry_date >= CURRENT_DATE))
+        AND ($4 = 'false' OR b.quantity > 0)
+      ORDER BY b.expiry_date, b.id LIMIT $5 OFFSET $6`,
+    [f.medicine_id || null, f.category_id || null, f.status, f.in_stock, f.limit, f.offset]);
+  res.json({ data: rows.map((r) => hideCost(req.user, r)) });
+}));
+
+router.get('/:id', validate({ params: idParam }), asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT b.*, m.name AS medicine_name, (b.expiry_date - CURRENT_DATE) AS days_to_expiry
+       FROM medicine_batches b JOIN medicines m ON m.id = b.medicine_id WHERE b.id = $1`, [req.valid.params.id]);
+  if (!rows[0]) throw new HttpError(404, 'Batch not found');
+  res.json(hideCost(req.user, rows[0]));
+}));
+
+// Correct a batch's expiry, prices or supplier. Quantity is NOT editable here; use /adjust so it is logged.
+router.put('/:id', requireRole('ADMIN'), validate({ params: idParam, body: updateSchema }), asyncHandler(async (req, res) => {
+  const q = buildUpdate('medicine_batches', req.valid.params.id, req.valid.body);
+  const { rows } = await query(q.text, q.values);
+  if (!rows[0]) throw new HttpError(404, 'Batch not found');
+  res.json(rows[0]);
+}));
+
+// Logged quantity correction (stock count, damage, etc.). Quantity can never go below zero.
+router.post('/:id/adjust', requireRole('ADMIN'), validate({ params: idParam, body: adjustSchema }), asyncHandler(async (req, res) => {
+  const { quantity_change, reason } = req.valid.body;
+  const result = await withTransaction(async (client) => {
+    const cur = await client.query('SELECT id, quantity FROM medicine_batches WHERE id = $1 FOR UPDATE', [req.valid.params.id]);
+    if (!cur.rows[0]) throw new HttpError(404, 'Batch not found');
+    const newQty = cur.rows[0].quantity + quantity_change;
+    if (newQty < 0) throw new HttpError(400, `Cannot remove ${-quantity_change}; only ${cur.rows[0].quantity} in stock`);
+    const upd = await client.query('UPDATE medicine_batches SET quantity = $1 WHERE id = $2 RETURNING *', [newQty, cur.rows[0].id]);
+    await client.query(
+      `INSERT INTO inventory_transactions (batch_id, type, quantity_change, reference_type, user_id, note)
+       VALUES ($1, 'ADJUSTMENT', $2, 'adjustment', $3, $4)`, [cur.rows[0].id, quantity_change, req.user.id, reason]);
+    return upd.rows[0];
+  });
+  res.json(result);
+}));
+
+// Delete is only for correcting a wrong entry: refused once the batch has sales, returns or invoice history.
+router.delete('/:id', requireRole('ADMIN'), validate({ params: idParam }), asyncHandler(async (req, res) => {
+  await withTransaction(async (client) => {
+    const id = req.valid.params.id;
+    const b = await client.query('SELECT id FROM medicine_batches WHERE id = $1 FOR UPDATE', [id]);
+    if (!b.rows[0]) throw new HttpError(404, 'Batch not found');
+    const hist = await client.query(
+      `SELECT COUNT(*)::int AS n FROM inventory_transactions
+        WHERE batch_id = $1 AND type IN ('SALE','CUSTOMER_RETURN','SUPPLIER_RETURN')`, [id]);
+    if (hist.rows[0].n > 0) throw new HttpError(409, 'This batch has sales or returns history. Use a stock adjustment to set it to zero instead.');
+    await client.query('DELETE FROM inventory_transactions WHERE batch_id = $1', [id]);
+    await client.query('DELETE FROM medicine_batches WHERE id = $1', [id]); // other references raise 409
+  });
+  res.status(204).end();
+}));
+
+module.exports = router;
+
+
+
+========== backend\routes\medicines.js ==========
+const router = require('express').Router();
+const { z } = require('zod');
+const { query } = require('../db');
+const { requireRole } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const asyncHandler = require('../utils/asyncHandler');
+const HttpError = require('../utils/httpError');
+const { buildUpdate } = require('../utils/sql');
+const { idParam, text, optText } = require('../utils/schemas');
+
+const nullableInt = (min) => z.number().int().min(min).max(100000).nullable().optional();
+
+const createSchema = z.object({
+  name: text(200),
+  generic_name: optText(200),
+  category_id: z.number().int().positive(),
+  barcode: optText(64),
+  tax_rate: z.number().min(0).max(100).default(0),
+  low_stock_threshold: nullableInt(0),   // null = use global default
+  expiry_alert_days: nullableInt(1),     // null = use global default
+}).strict();
+const updateSchema = createSchema.partial().extend({ is_active: z.boolean().optional() }).strict();
+
+const listQuery = z.object({
+  q: z.string().trim().max(100).optional(),
+  category_id: z.coerce.number().int().positive().optional(),
+  active: z.enum(['true', 'false', 'all']).default('true'),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+}).strict();
+
+const BASE = `
+  SELECT m.*, c.name AS category_name,
+         COALESCE(SUM(b.quantity) FILTER (WHERE b.expiry_date >= CURRENT_DATE), 0)::int AS available_stock,
+         COALESCE(SUM(b.quantity) FILTER (WHERE b.expiry_date <  CURRENT_DATE), 0)::int AS expired_stock,
+         MIN(b.expiry_date) FILTER (WHERE b.quantity > 0 AND b.expiry_date >= CURRENT_DATE) AS next_expiry,
+         fb.mrp AS current_mrp
+    FROM medicines m
+    JOIN categories c ON c.id = m.category_id
+    LEFT JOIN medicine_batches b ON b.medicine_id = m.id
+    LEFT JOIN LATERAL (
+      SELECT mrp FROM medicine_batches
+       WHERE medicine_id = m.id AND quantity > 0 AND expiry_date >= CURRENT_DATE
+       ORDER BY expiry_date LIMIT 1) fb ON TRUE`;
+
+router.get('/', validate({ query: listQuery }), asyncHandler(async (req, res) => {
+  const f = req.valid.query;
+  const active = req.user.role === 'ADMIN' ? f.active : 'true'; // cashiers only see active medicines
+  const where = `WHERE ($1::text IS NULL OR m.name ILIKE '%' || $1 || '%' OR m.generic_name ILIKE '%' || $1 || '%' OR m.barcode = $1)
+                   AND ($2::int IS NULL OR m.category_id = $2)
+                   AND ($3 = 'all' OR m.is_active = ($3 = 'true'))`;
+  const params = [f.q || null, f.category_id || null, active];
+  const [list, count] = await Promise.all([
+    query(`${BASE} ${where} GROUP BY m.id, c.name, fb.mrp ORDER BY m.name LIMIT $4 OFFSET $5`, [...params, f.limit, f.offset]),
+    query(`SELECT COUNT(*)::int AS total FROM medicines m ${where}`, params),
+  ]);
+  res.json({ data: list.rows, total: count.rows[0].total, limit: f.limit, offset: f.offset });
+}));
+
+router.get('/:id', validate({ params: idParam }), asyncHandler(async (req, res) => {
+  const id = req.valid.params.id;
+  const med = await query(`${BASE} WHERE m.id = $1 GROUP BY m.id, c.name, fb.mrp`, [id]);
+  if (!med.rows[0]) throw new HttpError(404, 'Medicine not found');
+  const batches = await query(
+    `SELECT id, batch_no, expiry_date, purchase_price, mrp, quantity, supplier_id,
+            (expiry_date - CURRENT_DATE) AS days_to_expiry
+       FROM medicine_batches WHERE medicine_id = $1 ORDER BY expiry_date`, [id]);
+  const rows = req.user.role === 'ADMIN' ? batches.rows : batches.rows.map(({ purchase_price, ...rest }) => rest);
+  res.json({ ...med.rows[0], batches: rows });
+}));
+
+router.post('/', requireRole('ADMIN'), validate({ body: createSchema }), asyncHandler(async (req, res) => {
+  const b = req.valid.body;
+  const { rows } = await query(
+    `INSERT INTO medicines (name, generic_name, category_id, barcode, tax_rate, low_stock_threshold, expiry_alert_days)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+    [b.name, b.generic_name ?? null, b.category_id, b.barcode ?? null, b.tax_rate, b.low_stock_threshold ?? null, b.expiry_alert_days ?? null]);
+  res.status(201).json(rows[0]);
+}));
+
+router.put('/:id', requireRole('ADMIN'), validate({ params: idParam, body: updateSchema }), asyncHandler(async (req, res) => {
+  const q = buildUpdate('medicines', req.valid.params.id, req.valid.body);
+  const { rows } = await query(q.text, q.values);
+  if (!rows[0]) throw new HttpError(404, 'Medicine not found');
+  res.json(rows[0]);
+}));
+
+// Soft delete: sales and batch history must stay intact, so the medicine is only deactivated.
+router.delete('/:id', requireRole('ADMIN'), validate({ params: idParam }), asyncHandler(async (req, res) => {
+  const { rows } = await query('UPDATE medicines SET is_active = FALSE WHERE id = $1 RETURNING id, is_active', [req.valid.params.id]);
+  if (!rows[0]) throw new HttpError(404, 'Medicine not found');
+  res.json(rows[0]);
+}));
+
+module.exports = router;
+

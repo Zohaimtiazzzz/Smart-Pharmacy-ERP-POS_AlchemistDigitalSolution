@@ -1,0 +1,930 @@
+===== APP.JSX =====
+import { useEffect, useState } from "react";
+import {
+  LayoutDashboard, Pill, Boxes, ShoppingCart, Truck,
+  Users, FileText, RotateCcw, ScanLine, LogOut,
+  RefreshCw, Plus, Search, AlertTriangle
+} from "lucide-react";
+import "./index.css";
+
+const API = import.meta.env.VITE_API_URL || "http://localhost:4000/api";
+
+async function request(path, options = {}) {
+  const token = sessionStorage.getItem("mednex_token");
+  const response = await fetch(`${API}${path}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {})
+    }
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.message || result.error || `Error ${response.status}`);
+  return result;
+}
+
+const navigation = [
+  ["Dashboard", LayoutDashboard],
+  ["Medicines", Pill],
+  ["Inventory", Boxes],
+  ["Categories", FileText],
+  ["Suppliers", Truck],
+  ["Customers", Users],
+  ["Stock Transactions", RefreshCw],
+  ["Point of Sale", ShoppingCart],
+  ["Purchases", FileText],
+  ["Returns", RotateCcw],
+  ["Reports", FileText],
+  ["AI Invoice Scanner", ScanLine]
+];
+
+const emptyData = {
+  medicines: [], batches: [], categories: [],
+  suppliers: [], customers: [], transactions: []
+};
+
+const styles = {
+  app: { display: "flex", minHeight: "100vh", background: "#f5f7fb", color: "#202b3c", fontFamily: "Arial,sans-serif" },
+  sidebar: { width: 245, background: "#142b3b", color: "white", padding: 22, display: "flex", flexDirection: "column", flexShrink: 0 },
+  brand: { display: "flex", alignItems: "center", gap: 12, marginBottom: 35, fontSize: 18 },
+  logo: { background: "#16a085", color: "white", width: 55, height: 55, borderRadius: 14, display: "grid", placeItems: "center", fontSize: 27, fontWeight: "bold" },
+  logoSmall: { background: "#16a085", width: 38, height: 38, borderRadius: 10, display: "grid", placeItems: "center", fontWeight: "bold", fontSize: 21 },
+  menuTitle: { color: "#91a5b4", fontSize: 11, letterSpacing: 1.5, marginBottom: 12 },
+  navButton: { border: 0, background: "transparent", color: "#c4d1d9", padding: "12px 10px", display: "flex", alignItems: "center", gap: 12, textAlign: "left", borderRadius: 8, marginBottom: 4, cursor: "pointer", fontSize: 14 },
+  activeNav: { background: "#1caa91", color: "white" },
+  sidebarBottom: { marginTop: "auto", borderTop: "1px solid #38505e", paddingTop: 18, display: "flex", alignItems: "center", gap: 10, fontSize: 12 },
+  avatar: { width: 35, height: 35, borderRadius: "50%", background: "#1caa91", display: "grid", placeItems: "center", fontWeight: "bold" },
+  logout: { border: 0, color: "white", background: "transparent", cursor: "pointer" },
+  main: { flex: 1, padding: "25px 32px", minWidth: 0 },
+  header: { display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #e2e8f0", paddingBottom: 18, marginBottom: 25 },
+  headerRight: { display: "flex", alignItems: "center", gap: 18, color: "#64748b", fontSize: 13 },
+  refreshButton: { display: "flex", alignItems: "center", gap: 7, border: "1px solid #dbe3ea", background: "white", padding: "9px 13px", borderRadius: 7, cursor: "pointer" },
+  subtext: { color: "#718096", fontSize: 13 },
+  cards: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 18, margin: "25px 0" },
+  statCard: { background: "white", border: "1px solid #e5eaf0", borderRadius: 12, padding: 20 },
+  panel: { background: "white", border: "1px solid #e5eaf0", borderRadius: 12, padding: 22, marginBottom: 22 },
+  listRow: { display: "flex", justifyContent: "space-between", padding: 12, borderBottom: "1px solid #edf0f4" },
+  tableHeading: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 15, marginBottom: 15 },
+  primaryButton: { width: "100%", background: "#159b83", color: "white", padding: 13, border: 0, borderRadius: 7, fontWeight: "bold", cursor: "pointer", marginTop: 15 },
+  primarySmall: { background: "#159b83", color: "white", padding: "10px 14px", border: 0, borderRadius: 7, display: "flex", gap: 7, alignItems: "center", cursor: "pointer" },
+  searchBox: { display: "flex", gap: 10, alignItems: "center", border: "1px solid #dfe6ed", borderRadius: 7, padding: "9px 12px", marginBottom: 18, maxWidth: 400 },
+  table: { borderCollapse: "collapse", width: "100%", fontSize: 13, textAlign: "left" },
+  input: { width: "100%", boxSizing: "border-box", border: "1px solid #d5dee7", padding: 12, borderRadius: 7, fontSize: 14 },
+  label: { display: "block", fontSize: 13, margin: "15px 0 7px", fontWeight: "bold" },
+  loginPage: { minHeight: "100vh", display: "grid", placeItems: "center", background: "#edf3f6", fontFamily: "Arial,sans-serif" },
+  loginCard: { width: "min(390px,85vw)", background: "white", padding: 35, borderRadius: 14, boxShadow: "0 8px 35px #142b3b15" },
+  hint: { color: "#718096", fontSize: 12, marginTop: 18 },
+  error: { color: "#c0392b", fontSize: 13 },
+  warning: { display: "flex", gap: 10, background: "#fff5dd", color: "#8a5b00", padding: 13, borderRadius: 8, marginBottom: 18 },
+  warningText: { color: "#a16207", fontSize: 13 },
+  loading: { padding: 50, textAlign: "center" }
+};
+
+function Login({ onLogin }) {
+  const [email, setEmail] = useState("admin@mednex.demo");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(e) {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const result = await request("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password })
+      });
+      if (!result.token) throw new Error("Login token nahi mila.");
+      sessionStorage.setItem("mednex_token", result.token);
+      onLogin(result.user);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return <div style={styles.loginPage}>
+    <form onSubmit={submit} style={styles.loginCard}>
+      <div style={styles.logo}>M</div>
+      <h1>MEDNEX</h1>
+      <p style={styles.subtext}>Pharmacy Management System</p>
+      <h2>Welcome back</h2>
+      <label style={styles.label}>Email address</label>
+      <input style={styles.input} type="email" value={email} onChange={e => setEmail(e.target.value)} required />
+      <label style={styles.label}>Password</label>
+      <input style={styles.input} type="password" value={password} onChange={e => setPassword(e.target.value)} required />
+      {error && <p style={styles.error}>{error}</p>}
+      <button style={styles.primaryButton} disabled={loading}>{loading ? "Signing in..." : "Sign in"}</button>
+      <p style={styles.hint}>Demo admin account</p>
+    </form>
+  </div>;
+}
+
+function Stat({ title, value }) {
+  return <div style={styles.statCard}><p>{title}</p><h2>{value}</h2></div>;
+}
+
+function App() {
+  const [user, setUser] = useState(null);
+  const [checking, setChecking] = useState(true);
+  const [page, setPage] = useState("Dashboard");
+  const [data, setData] = useState(emptyData);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+
+  const isAdmin = user?.role === "ADMIN";
+
+  useEffect(() => {
+    if (!sessionStorage.getItem("mednex_token")) {
+      setChecking(false);
+      return;
+    }
+    request("/auth/me")
+      .then(result => setUser(result.user || result))
+      .catch(() => sessionStorage.removeItem("mednex_token"))
+      .finally(() => setChecking(false));
+  }, []);
+
+  useEffect(() => {
+    if (user) loadData();
+  }, [user]);
+
+  async function loadData() {
+    setLoading(true);
+    setError("");
+    const endpoints = [
+      ["medicines", "/medicines?active=all&limit=200"],
+      ["batches", "/batches?status=all&limit=200"],
+      ["categories", "/categories"],
+      ["suppliers", "/suppliers"],
+      ["customers", "/customers"],
+      ["transactions", "/stock/transactions?limit=100"]
+    ];
+    const updated = { ...emptyData };
+    const results = await Promise.allSettled(endpoints.map(async ([key, path]) => {
+      const result = await request(path);
+      updated[key] = Array.isArray(result) ? result : (result.data || []);
+    }));
+    setData(updated);
+    if (results.some(x => x.status === "rejected")) {
+      setError("Kuch records load nahi hue. Backend permissions check karein.");
+    }
+    setLoading(false);
+  }
+
+  function logout() {
+    sessionStorage.removeItem("mednex_token");
+    setUser(null);
+    setData(emptyData);
+    setPage("Dashboard");
+  }
+
+  async function addRecord(type) {
+    try {
+      let path = "";
+      let payload = {};
+
+      if (type === "categories") {
+        const name = prompt("Category name:");
+        if (!name) return;
+        path = "/categories";
+        payload = { name, description: prompt("Description (optional):") || "" };
+      } else if (type === "medicines") {
+        const name = prompt("Medicine name:");
+        if (!name) return;
+        const category_id = Number(prompt("Category ID:"));
+        if (!category_id) return alert("Valid Category ID enter karein.");
+        path = "/medicines";
+        payload = {
+          name,
+          generic_name: prompt("Generic name (optional):") || "",
+          category_id,
+          barcode: prompt("Barcode (optional):") || "",
+          tax_rate: 0,
+          low_stock_threshold: 10,
+          expiry_alert_days: 30
+        };
+      } else if (type === "suppliers" || type === "customers") {
+        const name = prompt("Name:");
+        if (!name) return;
+        path = `/${type}`;
+        payload = {
+          name,
+          phone: prompt("Phone (optional):") || "",
+          email: prompt("Email (optional):") || ""
+        };
+        if (type === "suppliers") payload.address = prompt("Address (optional):") || "";
+      } else if (type === "stock") {
+        const medicine_id = Number(prompt("Medicine ID:"));
+        const batch_no = prompt("Batch number:");
+        const expiry_date = prompt("Expiry date YYYY-MM-DD:");
+        const quantity = Number(prompt("Quantity:"));
+        const purchase_price = Number(prompt("Purchase price:"));
+        const mrp = Number(prompt("MRP:"));
+        if (!medicine_id || !batch_no || !expiry_date || !quantity || mrp < purchase_price) {
+          return alert("Stock details sahi enter karein.");
+        }
+        path = "/stock/manual";
+        payload = { medicine_id, batch_no, expiry_date, quantity, purchase_price, mrp };
+      }
+
+      if (!path) return;
+      await request(path, { method: "POST", body: JSON.stringify(payload) });
+      alert("Record save ho gaya.");
+      loadData();
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  if (checking) return <div style={styles.loading}>MEDNEX load ho raha hai...</div>;
+  if (!user) return <Login onLogin={setUser} />;
+
+  const titles = {
+    Medicines: ["medicines", "Medicine"],
+    Inventory: ["batches", "Batch"],
+    Categories: ["categories", "Category"],
+    Suppliers: ["suppliers", "Supplier"],
+    Customers: ["customers", "Customer"],
+    "Stock Transactions": ["transactions", "Transaction"]
+  };
+
+  const selected = titles[page];
+  const records = selected ? data[selected[0]] : [];
+  const filtered = records.filter(item => JSON.stringify(item).toLowerCase().includes(search.toLowerCase()));
+  const cols = filtered.length ? Object.keys(filtered[0]).filter(k => k !== "password_hash").slice(0, 9) : [];
+
+  const missing = {
+    "Point of Sale": "POS checkout aur FEFO sales backend abhi implement nahi hua.",
+    Purchases: "Purchase Orders aur supplier invoice processing backend abhi implement nahi hua.",
+    Returns: "Customer aur supplier returns backend abhi implement nahi hua.",
+    Reports: "Sales aur financial reports backend abhi implement nahi hua.",
+    "AI Invoice Scanner": "AI invoice scanning aur bill-to-stock reconciliation abhi implement nahi hui."
+  };
+
+  return <div style={styles.app}>
+    <aside style={styles.sidebar}>
+      <div style={styles.brand}><div style={styles.logoSmall}>M</div><div><b>MEDNEX</b><small style={{ display: "block" }}>PHARMACY ERP</small></div></div>
+      <p style={styles.menuTitle}>MAIN MENU</p>
+      {navigation.map(([label, Icon]) => <button key={label} onClick={() => { setPage(label); setSearch(""); }} style={{ ...styles.navButton, ...(page === label ? styles.activeNav : {}) }}><Icon size={18} />{label}</button>)}
+      <div style={styles.sidebarBottom}>
+        <div style={styles.avatar}>{user.name?.[0] || "U"}</div>
+        <div style={{ flex: 1 }}><b>{user.name}</b><small style={{ display: "block" }}>{user.role}</small></div>
+        <button onClick={logout} style={styles.logout}><LogOut size={18} /></button>
+      </div>
+    </aside>
+
+    <main style={styles.main}>
+      <header style={styles.header}>
+        <div><h2 style={{ margin: 0 }}>{page}</h2><p style={styles.subtext}>Pharmacy Management System</p></div>
+        <div style={styles.headerRight}><span>{user.email}</span><button onClick={loadData} style={styles.refreshButton}><RefreshCw size={17} /> Refresh</button></div>
+      </header>
+
+      {error && <div style={styles.warning}><AlertTriangle size={18} />{error}</div>}
+
+      {page === "Dashboard" && <>
+        <h2>Good day, {user.name || "User"}</h2>
+        <p style={styles.subtext}>Live pharmacy overview</p>
+        <div style={styles.cards}>
+          <Stat title="Total Medicines" value={data.medicines.length} />
+          <Stat title="Inventory Batches" value={data.batches.length} />
+          <Stat title="Categories" value={data.categories.length} />
+          <Stat title="Suppliers" value={data.suppliers.length} />
+        </div>
+        <section style={styles.panel}>
+          <h3>Low Stock Alerts</h3>
+          {data.medicines.filter(m => Number(m.available_stock || 0) <= Number(m.low_stock_threshold || 10)).length === 0
+            ? <p>No low-stock alerts found.</p>
+            : data.medicines.filter(m => Number(m.available_stock || 0) <= Number(m.low_stock_threshold || 10)).slice(0, 10).map(m =>
+              <div key={m.id} style={styles.listRow}><span>{m.name}</span><b>{m.available_stock ?? 0} available</b></div>)}
+        </section>
+        <section style={styles.panel}>
+          <h3>System Status</h3>
+          <p>Login: Connected</p>
+          <p>API data: Loaded from backend</p>
+          <p style={styles.warningText}>Sales figures are not displayed because POS sales backend is not implemented.</p>
+        </section>
+      </>}
+
+      {selected && <section style={styles.panel}>
+        <div style={styles.tableHeading}>
+          <div><h3>{page} Records</h3><p style={styles.subtext}>{records.length} records loaded</p></div>
+          {((isAdmin && ["medicines", "categories", "suppliers"].includes(selected[0])) || selected[0] === "customers" || (isAdmin && page === "Inventory")) &&
+            <button style={styles.primarySmall} onClick={() => addRecord(page === "Inventory" ? "stock" : selected[0])}><Plus size={16} />Add {page === "Inventory" ? "Stock" : selected[1]}</button>}
+        </div>
+        <div style={styles.searchBox}><Search size={17} /><input style={{ border: 0, outline: 0, width: "100%" }} value={search} onChange={e => setSearch(e.target.value)} placeholder={`Search ${page}...`} /></div>
+        {loading ? <p>Loading...</p> : filtered.length === 0 ? <p style={styles.subtext}>No records found.</p> :
+          <div style={{ overflowX: "auto" }}><table style={styles.table}>
+            <thead><tr>{cols.map(col => <th key={col} style={{ padding: 12, borderBottom: "1px solid #ddd" }}>{col.replaceAll("_", " ")}</th>)}</tr></thead>
+            <tbody>{filtered.map((item, i) => <tr key={item.id || i}>{cols.map(col => <td key={col} style={{ padding: 12, borderBottom: "1px solid #eee" }}>{item[col] == null ? "-" : typeof item[col] === "object" ? JSON.stringify(item[col]) : String(item[col])}</td>)}</tr>)}</tbody>
+          </table></div>}
+      </section>}
+
+      {missing[page] && <section style={styles.panel}>
+        <AlertTriangle size={28} />
+        <h2>{page} module</h2>
+        <p>{missing[page]}</p>
+        <p style={styles.warningText}>Is module ko functional banane ke liye backend aur database implementation zaroori hai.</p>
+      </section>}
+    </main>
+  </div>;
+}
+
+export default App;
+
+===== DATABASE SCHEMA =====
+CREATE TABLE roles (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(30) NOT NULL UNIQUE
+);
+
+CREATE TABLE users (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    email VARCHAR(200) NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role_id INTEGER NOT NULL REFERENCES roles(id),
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE suppliers (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    phone VARCHAR(30),
+    email VARCHAR(200),
+    address VARCHAR(300)
+);
+
+CREATE TABLE customers (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    phone VARCHAR(30),
+    email VARCHAR(200)
+);
+
+CREATE TABLE categories (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(150) NOT NULL UNIQUE,
+    description TEXT
+);
+
+CREATE TABLE medicines (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(200) NOT NULL,
+    generic_name VARCHAR(200),
+    category_id INTEGER NOT NULL REFERENCES categories(id),
+    barcode VARCHAR(100) UNIQUE,
+    tax_rate NUMERIC(8,2) NOT NULL DEFAULT 0,
+    low_stock_threshold INTEGER NOT NULL DEFAULT 10,
+    expiry_alert_days INTEGER NOT NULL DEFAULT 30,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE medicine_batches (
+    id SERIAL PRIMARY KEY,
+    medicine_id INTEGER NOT NULL REFERENCES medicines(id),
+    supplier_id INTEGER REFERENCES suppliers(id),
+    batch_no VARCHAR(100) NOT NULL,
+    expiry_date DATE NOT NULL,
+    purchase_price NUMERIC(12,2) NOT NULL CHECK (purchase_price >= 0),
+    mrp NUMERIC(12,2) NOT NULL CHECK (mrp >= 0),
+    quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+    UNIQUE (medicine_id, batch_no, expiry_date)
+);
+
+CREATE TABLE inventory_transactions (
+    id SERIAL PRIMARY KEY,
+    batch_id INTEGER NOT NULL REFERENCES medicine_batches(id),
+    type VARCHAR(30) NOT NULL,
+    quantity_change INTEGER NOT NULL,
+    reference_type VARCHAR(50),
+    reference_id INTEGER,
+    user_id INTEGER REFERENCES users(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT inventory_transaction_type_check
+    CHECK (type IN (
+        'PURCHASE',
+        'MANUAL_ADD',
+        'SALE',
+        'CUSTOMER_RETURN',
+        'SUPPLIER_RETURN',
+        'ADJUSTMENT'
+    ))
+);
+
+INSERT INTO roles (name) VALUES
+('ADMIN'),
+('CASHIER')
+ON CONFLICT (name) DO NOTHING;
+
+CREATE INDEX idx_medicines_category ON medicines(category_id);
+CREATE INDEX idx_batches_medicine ON medicine_batches(medicine_id);
+CREATE INDEX idx_batches_expiry ON medicine_batches(expiry_date);
+CREATE INDEX idx_inventory_batch ON inventory_transactions(batch_id);
+===== BACKEND APP =====
+const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const config = require('./config');
+const { query } = require('./db');
+const { authenticate } = require('./middleware/auth');
+const { notFound, errorHandler } = require('./middleware/error');
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1); // behind Render's proxy
+app.use(helmet());
+app.use(cors({
+  origin(origin, cb) { // allow same-origin/no-origin tools (curl) and the configured browser origins
+    if (!origin || config.clientOrigins.includes(origin)) return cb(null, true);
+    return cb(new Error('Origin not allowed by CORS'));
+  },
+}));
+app.use(express.json({ limit: '1mb' }));
+
+app.get('/api/health', async (req, res) => {
+  try { await query('SELECT 1'); res.json({ status: 'ok', database: 'up' }); }
+  catch (_) { res.status(503).json({ status: 'degraded', database: 'down' }); }
+});
+
+app.use('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Too many login attempts. Try again in 15 minutes.' } }));
+app.use('/api/auth', require('./routes/auth'));            // login is public; other routes authenticate inside
+
+app.use('/api/categories', authenticate, require('./routes/categories'));
+app.use('/api/medicines', authenticate, require('./routes/medicines'));
+app.use('/api/batches', authenticate, require('./routes/batches'));
+app.use('/api/stock', authenticate, require('./routes/stock'));
+app.use('/api/suppliers', authenticate, require('./routes/suppliers'));
+app.use('/api/customers', authenticate, require('./routes/customers'));
+
+app.use(notFound);
+app.use(errorHandler);
+
+module.exports = app;
+
+===== SERVER =====
+const config = require('./config');
+const app = require('./app');
+const { pool } = require('./db');
+
+const server = app.listen(config.port, () => console.log(`MEDNEX API listening on port ${config.port} (${config.env})`));
+
+function shutdown() {
+  server.close(() => pool.end().then(() => process.exit(0)));
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
+===== ROUTE FILES =====
+
+===== auth.js =====
+const router = require('express').Router();
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const { z } = require('zod');
+const config = require('../config');
+const { query } = require('../db');
+const { authenticate, requireRole } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const asyncHandler = require('../utils/asyncHandler');
+const HttpError = require('../utils/httpError');
+const { idParam, text } = require('../utils/schemas');
+
+const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10); // keeps timing similar for unknown emails
+
+const loginSchema = z.object({
+  email: z.string().trim().toLowerCase().email().max(200),
+  password: z.string().min(1).max(200),
+}).strict();
+
+const userSchema = z.object({
+  name: text(100),
+  email: z.string().trim().toLowerCase().email().max(200),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(200),
+  role: z.enum(['ADMIN', 'CASHIER']),
+}).strict();
+
+router.post('/login', validate({ body: loginSchema }), asyncHandler(async (req, res) => {
+  const { email, password } = req.valid.body;
+  const { rows } = await query(
+    `SELECT u.id, u.name, u.email, u.password_hash, u.is_active, r.name AS role
+       FROM users u JOIN roles r ON r.id = u.role_id WHERE u.email = $1`, [email]);
+  const user = rows[0];
+  const ok = await bcrypt.compare(password, user ? user.password_hash : DUMMY_HASH);
+  if (!user || !ok || !user.is_active) throw new HttpError(401, 'Invalid email or password');
+  const token = jwt.sign({ sub: user.id, role: user.role }, config.jwtSecret, { expiresIn: config.jwtExpiresIn });
+  res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+}));
+
+router.get('/me', authenticate, (req, res) => {
+  const { id, name, email, role } = req.user;
+  res.json({ id, name, email, role });
+});
+
+// Admin-only user management
+router.get('/users', authenticate, requireRole('ADMIN'), asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT u.id, u.name, u.email, u.is_active, r.name AS role, u.created_at
+       FROM users u JOIN roles r ON r.id = u.role_id ORDER BY u.id`);
+  res.json({ data: rows });
+}));
+
+router.post('/users', authenticate, requireRole('ADMIN'), validate({ body: userSchema }), asyncHandler(async (req, res) => {
+  const { name, email, password, role } = req.valid.body;
+  const hash = await bcrypt.hash(password, config.bcryptRounds);
+  const { rows } = await query(
+    `INSERT INTO users (name, email, password_hash, role_id)
+     VALUES ($1, $2, $3, (SELECT id FROM roles WHERE name = $4))
+     RETURNING id, name, email, is_active, created_at`, [name, email, hash, role]);
+  res.status(201).json({ ...rows[0], role });
+}));
+
+router.patch('/users/:id/active', authenticate, requireRole('ADMIN'),
+  validate({ params: idParam, body: z.object({ is_active: z.boolean() }).strict() }),
+  asyncHandler(async (req, res) => {
+    if (req.valid.params.id === req.user.id) throw new HttpError(400, 'You cannot disable your own account');
+    const { rows } = await query('UPDATE users SET is_active = $1 WHERE id = $2 RETURNING id, name, email, is_active',
+      [req.valid.body.is_active, req.valid.params.id]);
+    if (!rows[0]) throw new HttpError(404, 'User not found');
+    res.json(rows[0]);
+  }));
+
+module.exports = router;
+
+
+===== batches.js =====
+const router = require('express').Router();
+const { z } = require('zod');
+const { query, withTransaction } = require('../db');
+const { requireRole } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const asyncHandler = require('../utils/asyncHandler');
+const HttpError = require('../utils/httpError');
+const { buildUpdate } = require('../utils/sql');
+const { idParam, dateStr, money, text } = require('../utils/schemas');
+
+const listQuery = z.object({
+  medicine_id: z.coerce.number().int().positive().optional(),
+  category_id: z.coerce.number().int().positive().optional(),
+  status: z.enum(['valid', 'expired', 'all']).default('all'),
+  in_stock: z.enum(['true', 'false']).default('false'),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
+}).strict();
+
+const updateSchema = z.object({
+  expiry_date: dateStr, purchase_price: money, mrp: money,
+  supplier_id: z.number().int().positive().nullable(),
+}).partial().strict();
+
+const adjustSchema = z.object({
+  quantity_change: z.number().int().refine((n) => n !== 0, 'Must not be zero').refine((n) => Math.abs(n) <= 1000000, 'Too large'),
+  reason: text(200),
+}).strict();
+
+// Cashiers can look up stock but never see purchase (cost) prices.
+const hideCost = (user, row) => {
+  if (user.role === 'ADMIN') return row;
+  const { purchase_price, ...rest } = row;
+  return rest;
+};
+
+router.get('/', validate({ query: listQuery }), asyncHandler(async (req, res) => {
+  const f = req.valid.query;
+  const { rows } = await query(
+    `SELECT b.id, b.medicine_id, m.name AS medicine_name, m.generic_name, c.name AS category_name,
+            b.batch_no, b.expiry_date, b.purchase_price, b.mrp, b.quantity, b.supplier_id,
+            (b.expiry_date - CURRENT_DATE) AS days_to_expiry,
+            (b.expiry_date < CURRENT_DATE) AS is_expired
+       FROM medicine_batches b
+       JOIN medicines m ON m.id = b.medicine_id
+       JOIN categories c ON c.id = m.category_id
+      WHERE ($1::int IS NULL OR b.medicine_id = $1)
+        AND ($2::int IS NULL OR m.category_id = $2)
+        AND ($3 = 'all' OR ($3 = 'expired' AND b.expiry_date < CURRENT_DATE) OR ($3 = 'valid' AND b.expiry_date >= CURRENT_DATE))
+        AND ($4 = 'false' OR b.quantity > 0)
+      ORDER BY b.expiry_date, b.id LIMIT $5 OFFSET $6`,
+    [f.medicine_id || null, f.category_id || null, f.status, f.in_stock, f.limit, f.offset]);
+  res.json({ data: rows.map((r) => hideCost(req.user, r)) });
+}));
+
+router.get('/:id', validate({ params: idParam }), asyncHandler(async (req, res) => {
+  const { rows } = await query(
+    `SELECT b.*, m.name AS medicine_name, (b.expiry_date - CURRENT_DATE) AS days_to_expiry
+       FROM medicine_batches b JOIN medicines m ON m.id = b.medicine_id WHERE b.id = $1`, [req.valid.params.id]);
+  if (!rows[0]) throw new HttpError(404, 'Batch not found');
+  res.json(hideCost(req.user, rows[0]));
+}));
+
+// Correct a batch's expiry, prices or supplier. Quantity is NOT editable here; use /adjust so it is logged.
+router.put('/:id', requireRole('ADMIN'), validate({ params: idParam, body: updateSchema }), asyncHandler(async (req, res) => {
+  const q = buildUpdate('medicine_batches', req.valid.params.id, req.valid.body);
+  const { rows } = await query(q.text, q.values);
+  if (!rows[0]) throw new HttpError(404, 'Batch not found');
+  res.json(rows[0]);
+}));
+
+// Logged quantity correction (stock count, damage, etc.). Quantity can never go below zero.
+router.post('/:id/adjust', requireRole('ADMIN'), validate({ params: idParam, body: adjustSchema }), asyncHandler(async (req, res) => {
+  const { quantity_change, reason } = req.valid.body;
+  const result = await withTransaction(async (client) => {
+    const cur = await client.query('SELECT id, quantity FROM medicine_batches WHERE id = $1 FOR UPDATE', [req.valid.params.id]);
+    if (!cur.rows[0]) throw new HttpError(404, 'Batch not found');
+    const newQty = cur.rows[0].quantity + quantity_change;
+    if (newQty < 0) throw new HttpError(400, `Cannot remove ${-quantity_change}; only ${cur.rows[0].quantity} in stock`);
+    const upd = await client.query('UPDATE medicine_batches SET quantity = $1 WHERE id = $2 RETURNING *', [newQty, cur.rows[0].id]);
+    await client.query(
+      `INSERT INTO inventory_transactions (batch_id, type, quantity_change, reference_type, user_id, note)
+       VALUES ($1, 'ADJUSTMENT', $2, 'adjustment', $3, $4)`, [cur.rows[0].id, quantity_change, req.user.id, reason]);
+    return upd.rows[0];
+  });
+  res.json(result);
+}));
+
+// Delete is only for correcting a wrong entry: refused once the batch has sales, returns or invoice history.
+router.delete('/:id', requireRole('ADMIN'), validate({ params: idParam }), asyncHandler(async (req, res) => {
+  await withTransaction(async (client) => {
+    const id = req.valid.params.id;
+    const b = await client.query('SELECT id FROM medicine_batches WHERE id = $1 FOR UPDATE', [id]);
+    if (!b.rows[0]) throw new HttpError(404, 'Batch not found');
+    const hist = await client.query(
+      `SELECT COUNT(*)::int AS n FROM inventory_transactions
+        WHERE batch_id = $1 AND type IN ('SALE','CUSTOMER_RETURN','SUPPLIER_RETURN')`, [id]);
+    if (hist.rows[0].n > 0) throw new HttpError(409, 'This batch has sales or returns history. Use a stock adjustment to set it to zero instead.');
+    await client.query('DELETE FROM inventory_transactions WHERE batch_id = $1', [id]);
+    await client.query('DELETE FROM medicine_batches WHERE id = $1', [id]); // other references raise 409
+  });
+  res.status(204).end();
+}));
+
+module.exports = router;
+
+
+===== categories.js =====
+const router = require('express').Router();
+const { z } = require('zod');
+const { query } = require('../db');
+const { requireRole } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const asyncHandler = require('../utils/asyncHandler');
+const HttpError = require('../utils/httpError');
+const { buildUpdate } = require('../utils/sql');
+const { idParam, text, optText } = require('../utils/schemas');
+
+const createSchema = z.object({ name: text(100), description: optText(500) }).strict();
+const updateSchema = createSchema.partial();
+const listQuery = z.object({ q: z.string().trim().max(100).optional() }).strict();
+
+router.get('/', validate({ query: listQuery }), asyncHandler(async (req, res) => {
+  const q = req.valid.query.q;
+  const { rows } = await query(
+    `SELECT c.*, COUNT(m.id) FILTER (WHERE m.is_active)::int AS medicine_count
+       FROM categories c LEFT JOIN medicines m ON m.category_id = c.id
+      WHERE ($1::text IS NULL OR c.name ILIKE '%' || $1 || '%')
+      GROUP BY c.id ORDER BY c.name`, [q || null]);
+  res.json({ data: rows });
+}));
+
+router.post('/', requireRole('ADMIN'), validate({ body: createSchema }), asyncHandler(async (req, res) => {
+  const { name, description } = req.valid.body;
+  const { rows } = await query('INSERT INTO categories (name, description) VALUES ($1, $2) RETURNING *', [name, description ?? null]);
+  res.status(201).json(rows[0]);
+}));
+
+router.put('/:id', requireRole('ADMIN'), validate({ params: idParam, body: updateSchema }), asyncHandler(async (req, res) => {
+  const q = buildUpdate('categories', req.valid.params.id, req.valid.body);
+  const { rows } = await query(q.text, q.values);
+  if (!rows[0]) throw new HttpError(404, 'Category not found');
+  res.json(rows[0]);
+}));
+
+router.delete('/:id', requireRole('ADMIN'), validate({ params: idParam }), asyncHandler(async (req, res) => {
+  const { rowCount } = await query('DELETE FROM categories WHERE id = $1', [req.valid.params.id]); // 409 if medicines use it
+  if (!rowCount) throw new HttpError(404, 'Category not found');
+  res.status(204).end();
+}));
+
+module.exports = router;
+
+
+===== customers.js =====
+const { z } = require('zod');
+const { requireRole } = require('../middleware/auth');
+const { text, optText } = require('../utils/schemas');
+const contactRouter = require('../utils/crud');
+
+const email = z.string().trim().toLowerCase().email().max(200).or(z.literal('')).transform((s) => s || null).nullable().optional();
+const createSchema = z.object({ name: text(150), phone: optText(30), email }).strict();
+
+// Cashiers may add customers at the counter; only admins edit or delete them.
+module.exports = contactRouter({
+  table: 'customers',
+  createSchema,
+  label: 'Customer',
+  createSchema,
+  columns: ['name', 'phone', 'email'],
+  createRoles: ['ADMIN', 'CASHIER'],
+  requireRole,
+});
+
+
+===== medicines.js =====
+const router = require('express').Router();
+const { z } = require('zod');
+const { query } = require('../db');
+const { requireRole } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const asyncHandler = require('../utils/asyncHandler');
+const HttpError = require('../utils/httpError');
+const { buildUpdate } = require('../utils/sql');
+const { idParam, text, optText } = require('../utils/schemas');
+
+const nullableInt = (min) => z.number().int().min(min).max(100000).nullable().optional();
+
+const createSchema = z.object({
+  name: text(200),
+  generic_name: optText(200),
+  category_id: z.number().int().positive(),
+  barcode: optText(64),
+  tax_rate: z.number().min(0).max(100).default(0),
+  low_stock_threshold: nullableInt(0),   // null = use global default
+  expiry_alert_days: nullableInt(1),     // null = use global default
+}).strict();
+const updateSchema = createSchema.partial().extend({ is_active: z.boolean().optional() }).strict();
+
+const listQuery = z.object({
+  q: z.string().trim().max(100).optional(),
+  category_id: z.coerce.number().int().positive().optional(),
+  active: z.enum(['true', 'false', 'all']).default('true'),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+}).strict();
+
+const BASE = `
+  SELECT m.*, c.name AS category_name,
+         COALESCE(SUM(b.quantity) FILTER (WHERE b.expiry_date >= CURRENT_DATE), 0)::int AS available_stock,
+         COALESCE(SUM(b.quantity) FILTER (WHERE b.expiry_date <  CURRENT_DATE), 0)::int AS expired_stock,
+         MIN(b.expiry_date) FILTER (WHERE b.quantity > 0 AND b.expiry_date >= CURRENT_DATE) AS next_expiry,
+         fb.mrp AS current_mrp
+    FROM medicines m
+    JOIN categories c ON c.id = m.category_id
+    LEFT JOIN medicine_batches b ON b.medicine_id = m.id
+    LEFT JOIN LATERAL (
+      SELECT mrp FROM medicine_batches
+       WHERE medicine_id = m.id AND quantity > 0 AND expiry_date >= CURRENT_DATE
+       ORDER BY expiry_date LIMIT 1) fb ON TRUE`;
+
+router.get('/', validate({ query: listQuery }), asyncHandler(async (req, res) => {
+  const f = req.valid.query;
+  const active = req.user.role === 'ADMIN' ? f.active : 'true'; // cashiers only see active medicines
+  const where = `WHERE ($1::text IS NULL OR m.name ILIKE '%' || $1 || '%' OR m.generic_name ILIKE '%' || $1 || '%' OR m.barcode = $1)
+                   AND ($2::int IS NULL OR m.category_id = $2)
+                   AND ($3 = 'all' OR m.is_active = ($3 = 'true'))`;
+  const params = [f.q || null, f.category_id || null, active];
+  const [list, count] = await Promise.all([
+    query(`${BASE} ${where} GROUP BY m.id, c.name, fb.mrp ORDER BY m.name LIMIT $4 OFFSET $5`, [...params, f.limit, f.offset]),
+    query(`SELECT COUNT(*)::int AS total FROM medicines m ${where}`, params),
+  ]);
+  res.json({ data: list.rows, total: count.rows[0].total, limit: f.limit, offset: f.offset });
+}));
+
+router.get('/:id', validate({ params: idParam }), asyncHandler(async (req, res) => {
+  const id = req.valid.params.id;
+  const med = await query(`${BASE} WHERE m.id = $1 GROUP BY m.id, c.name, fb.mrp`, [id]);
+  if (!med.rows[0]) throw new HttpError(404, 'Medicine not found');
+  const batches = await query(
+    `SELECT id, batch_no, expiry_date, purchase_price, mrp, quantity, supplier_id,
+            (expiry_date - CURRENT_DATE) AS days_to_expiry
+       FROM medicine_batches WHERE medicine_id = $1 ORDER BY expiry_date`, [id]);
+  const rows = req.user.role === 'ADMIN' ? batches.rows : batches.rows.map(({ purchase_price, ...rest }) => rest);
+  res.json({ ...med.rows[0], batches: rows });
+}));
+
+router.post('/', requireRole('ADMIN'), validate({ body: createSchema }), asyncHandler(async (req, res) => {
+  const b = req.valid.body;
+  const { rows } = await query(
+    `INSERT INTO medicines (name, generic_name, category_id, barcode, tax_rate, low_stock_threshold, expiry_alert_days)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+    [b.name, b.generic_name ?? null, b.category_id, b.barcode ?? null, b.tax_rate, b.low_stock_threshold ?? null, b.expiry_alert_days ?? null]);
+  res.status(201).json(rows[0]);
+}));
+
+router.put('/:id', requireRole('ADMIN'), validate({ params: idParam, body: updateSchema }), asyncHandler(async (req, res) => {
+  const q = buildUpdate('medicines', req.valid.params.id, req.valid.body);
+  const { rows } = await query(q.text, q.values);
+  if (!rows[0]) throw new HttpError(404, 'Medicine not found');
+  res.json(rows[0]);
+}));
+
+// Soft delete: sales and batch history must stay intact, so the medicine is only deactivated.
+router.delete('/:id', requireRole('ADMIN'), validate({ params: idParam }), asyncHandler(async (req, res) => {
+  const { rows } = await query('UPDATE medicines SET is_active = FALSE WHERE id = $1 RETURNING id, is_active', [req.valid.params.id]);
+  if (!rows[0]) throw new HttpError(404, 'Medicine not found');
+  res.json(rows[0]);
+}));
+
+module.exports = router;
+
+
+===== stock.js =====
+const router = require('express').Router();
+const { z } = require('zod');
+const { query, withTransaction } = require('../db');
+const { requireRole } = require('../middleware/auth');
+const validate = require('../middleware/validate');
+const asyncHandler = require('../utils/asyncHandler');
+const HttpError = require('../utils/httpError');
+const { dateStr, money, text, posInt } = require('../utils/schemas');
+
+const manualSchema = z.object({
+  medicine_id: z.number().int().positive(),
+  batch_no: text(64),
+  expiry_date: dateStr,
+  quantity: posInt,
+  purchase_price: money,
+  mrp: money,
+  supplier_id: z.number().int().positive().nullable().optional(),
+}).strict();
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+// Manual stock entry. A medicine + batch_no + expiry that already exists gets its quantity increased
+// (and its prices/supplier updated to the values entered); otherwise a new batch is created.
+router.post('/manual', requireRole('ADMIN'), validate({ body: manualSchema }), asyncHandler(async (req, res) => {
+  const b = req.valid.body;
+  if (b.expiry_date < today()) throw new HttpError(400, 'Cannot add stock that is already expired');
+  if (b.mrp < b.purchase_price) throw new HttpError(400, 'MRP cannot be lower than the purchase price');
+  const result = await withTransaction(async (client) => {
+    const med = await client.query('SELECT id, is_active FROM medicines WHERE id = $1', [b.medicine_id]);
+    if (!med.rows[0]) throw new HttpError(404, 'Medicine not found');
+    if (!med.rows[0].is_active) throw new HttpError(400, 'Medicine is deactivated');
+    const batch = await client.query(
+      `INSERT INTO medicine_batches (medicine_id, supplier_id, batch_no, expiry_date, purchase_price, mrp, quantity)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
+       ON CONFLICT (medicine_id, batch_no, expiry_date) DO UPDATE
+         SET quantity = medicine_batches.quantity + EXCLUDED.quantity,
+             purchase_price = EXCLUDED.purchase_price, mrp = EXCLUDED.mrp,
+             supplier_id = COALESCE(EXCLUDED.supplier_id, medicine_batches.supplier_id)
+       RETURNING *`,
+      [b.medicine_id, b.supplier_id ?? null, b.batch_no, b.expiry_date, b.purchase_price, b.mrp, b.quantity]);
+    await client.query(
+      `INSERT INTO inventory_transactions (batch_id, type, quantity_change, reference_type, user_id)
+       VALUES ($1, 'MANUAL_ADD', $2, 'manual_entry', $3)`, [batch.rows[0].id, b.quantity, req.user.id]);
+    return batch.rows[0];
+  });
+  res.status(201).json(result);
+}));
+
+const txQuery = z.object({
+  batch_id: z.coerce.number().int().positive().optional(),
+  medicine_id: z.coerce.number().int().positive().optional(),
+  type: z.enum(['PURCHASE', 'MANUAL_ADD', 'SALE', 'CUSTOMER_RETURN', 'SUPPLIER_RETURN', 'ADJUSTMENT']).optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
+}).strict();
+
+// Stock movement history
+router.get('/transactions', requireRole('ADMIN'), validate({ query: txQuery }), asyncHandler(async (req, res) => {
+  const f = req.valid.query;
+  const { rows } = await query(
+    `SELECT t.id, t.type, t.quantity_change, t.reference_type, t.reference_id, t.note, t.created_at,
+            b.id AS batch_id, b.batch_no, m.name AS medicine_name, u.name AS user_name
+       FROM inventory_transactions t
+       JOIN medicine_batches b ON b.id = t.batch_id
+       JOIN medicines m ON m.id = b.medicine_id
+       LEFT JOIN users u ON u.id = t.user_id
+      WHERE ($1::int IS NULL OR t.batch_id = $1) AND ($2::int IS NULL OR b.medicine_id = $2) AND ($3::text IS NULL OR t.type = $3)
+      ORDER BY t.id DESC LIMIT $4 OFFSET $5`,
+    [f.batch_id || null, f.medicine_id || null, f.type || null, f.limit, f.offset]);
+  res.json({ data: rows });
+}));
+
+module.exports = router;
+
+
+===== suppliers.js =====
+const { z } = require('zod');
+const { requireRole } = require('../middleware/auth');
+const { text, optText } = require('../utils/schemas');
+const contactRouter = require('../utils/crud');
+
+const email = z.string().trim().toLowerCase().email().max(200).or(z.literal('')).transform((s) => s || null).nullable().optional();
+const createSchema = z.object({ name: text(150), phone: optText(30), email, address: optText(300) }).strict();
+
+module.exports = contactRouter({
+  table: 'suppliers',
+  label: 'Supplier',
+  createSchema,
+  columns: ['name', 'phone', 'email', 'address'],
+  createRoles: ['ADMIN'],
+  requireRole,
+});
+
